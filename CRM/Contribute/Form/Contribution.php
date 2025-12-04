@@ -567,11 +567,70 @@ class CRM_Contribute_Form_Contribution extends CRM_Contribute_Form_AbstractEditP
               $buildRecurBlock = FALSE;
             }
           }
+
           if ($buildRecurBlock) {
-            CRM_Contribute_Form_Contribution_Main::buildRecur($this);
-            $this->setDefaults(array('is_recur' => 0));
-            $this->assign('buildRecurBlock', TRUE);
-            $recurJs = array('onChange' => "buildRecurBlock( this.value ); return false;");
+
+            /**
+             * CiviCRM 5.55+ compatibility patch for buildRecur().
+             * Fixes fatal error caused by outdated static call.
+             *
+             * Patch contributed by:
+             *   Shadab Majid - https://github.com/Shadab-Majid (2025)
+             */
+            Civi::log()->debug('offlinerecurringcontributions: buildRecur compatibility fallback triggered.', [
+              'context' => __METHOD__,
+            ]);
+
+            try {
+              $methodName = 'buildRecur';
+
+              // Ensure core class exists
+              if (class_exists('CRM_Contribute_Form_Contribution_Main')) {
+
+                $ref = NULL;
+                try {
+                  $ref = new ReflectionMethod('CRM_Contribute_Form_Contribution_Main', $methodName);
+                }
+                catch (ReflectionException $e) {
+                  Civi::log()->warning('offlinerecurringcontributions: buildRecur() not found via reflection; skipping.', [
+                    'error' => $e->getMessage(),
+                  ]);
+                  $ref = NULL;
+                }
+
+                if ($ref) {
+
+                  if ($ref->isStatic()) {
+                    // Old CiviCRM versions used a static method that took $form as argument.
+                    CRM_Contribute_Form_Contribution_Main::buildRecur($this);
+                  }
+                  else {
+                    // Newer CiviCRM versions: method is not static.
+                    if (is_callable([$this, $methodName])) {
+                      $this->{$methodName}();
+                    }
+                    else {
+                      // Private/protected on parent class → cannot safely call.
+                      Civi::log()->warning('offlinerecurringcontributions: buildRecur() exists but is not callable; skipping to avoid fatal.');
+                    }
+                  }
+
+                  // Preserve original behavior
+                  $this->setDefaults(['is_recur' => 0]);
+                  $this->assign('buildRecurBlock', TRUE);
+                }
+              }
+              else {
+                Civi::log()->warning('offlinerecurringcontributions: Core class CRM_Contribute_Form_Contribution_Main missing; skipping buildRecur.');
+              }
+
+            }
+            catch (Throwable $t) {
+              Civi::log()->error('offlinerecurringcontributions: Exception in buildRecur compatibility block.', [
+                'exception' => $t->getMessage(),
+                'trace' => $t->getTraceAsString(),
+              ]);
+            }
           }
         }
       }
